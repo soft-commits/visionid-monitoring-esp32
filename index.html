@@ -1,88 +1,139 @@
 <!DOCTYPE html>
 <html>
 <head>
-    <title>Identificador con Feedback IoT</title>
+    <title>IoT Stress Test Pro</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs"></script>
     <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd"></script>
     <style>
-        body { text-align: center; font-family: sans-serif; background: #222; color: white; }
-        #video { border: 2px solid #00FF00; border-radius: 10px; margin-top: 20px; }
-        canvas { position: absolute; top: 0; left: 0; }
-        .status { margin-top: 10px; font-weight: bold; color: #00FF00; }
+        body { margin: 0; background: #000; color: #0f0; font-family: 'Courier New', monospace; overflow: hidden; }
+        video { position: absolute; top: 0; left: 0; width: 100vw; height: 100vh; object-fit: cover; z-index: 1; }
+        canvas { position: absolute; top: 0; left: 0; z-index: 2; }
+        
+        #dashboard {
+            position: absolute; top: 10px; left: 10px; right: 10px;
+            background: rgba(0, 0, 0, 0.8); border: 1px solid #0f0;
+            padding: 10px; z-index: 10; border-radius: 5px; pointer-events: none;
+        }
+        .row { display: flex; justify-content: space-between; margin-bottom: 4px; font-size: 14px; }
+        .val { color: #0ff; font-weight: bold; }
+        .alert { color: #f00; font-weight: bold; }
     </style>
-    <link rel="manifest" href="./manifest.json">
-    <meta name="theme-color" content="#00FF00">
 </head>
 <body>
-    <h1>👁️ Visión Artificial + IoT</h1>
-    <p id="loading">Cargando modelo...</p>
-    
-    <div style="position: relative; display: inline-block;">
-        <video id="video" width="640" height="480" autoplay muted></video>
-        <canvas id="canvas"></canvas>
+    <div id="dashboard">
+        <div class="row"><span>RESOLUCIÓN:</span> <span id="res" class="val">...</span></div>
+        <div class="row"><span>FPS (Rendimiento):</span> <span id="fps" class="val">0</span></div>
+        <div class="row"><span>CARGA CPU/IA:</span> <span id="ms" class="val">0 ms</span></div>
+        <div class="row"><span>BATERÍA:</span> <span id="bat" class="val">...</span></div>
+        <div class="row"><span>TASA CONSUMO:</span> <span id="drain" class="val">Calculando...</span></div>
+        <div class="row"><span>DETECTADO:</span> <span id="obj" class="val">Escaneando...</span></div>
     </div>
 
-    <p class="status" id="iot-status">Esperando detección...</p>
+    <video id="video" autoplay muted playsinline></video>
+    <canvas id="canvas"></canvas>
 
     <script>
         const video = document.getElementById('video');
         const canvas = document.getElementById('canvas');
         const ctx = canvas.getContext('2d');
-        const IP_ESP32 = "http://10.79.104.101"; // ¡TU IP AQUÍ!
-        let model;
-        let detectionActive = false;
+        const IP_ESP32 = "http://10.79.104.101"; // ¡TU IP!
+        
+        let model, lastTime, frameCount = 0, lastFpsTime = Date.now();
+        let batteryLevelStart, startTimeBat;
 
         async function startCamera() {
-            const stream = await navigator.mediaDevices.getUserMedia({ video: true });
-            video.srcObject = stream;
+            try {
+                const stream = await navigator.mediaDevices.getUserMedia({ 
+                    video: { facingMode: "environment", width: { ideal: 3840 }, height: { ideal: 2160 } } 
+                });
+                video.srcObject = stream;
+                video.onloadedmetadata = () => {
+                    canvas.width = video.videoWidth;
+                    canvas.height = video.videoHeight;
+                    document.getElementById('res').innerText = `${video.videoWidth}x${video.videoHeight}`;
+                    loadModel();
+                };
+            } catch (err) { alert("Error Cámara: " + err.message); }
         }
 
         async function loadModel() {
+            document.getElementById('obj').innerText = "Cargando IA...";
             model = await cocoSsd.load();
-            document.getElementById('loading').innerText = "✅ Sistema Activo";
+            document.getElementById('obj').innerText = "✅ ACTIVO";
             detectFrame();
+            monitorBattery();
+        }
+
+        function monitorBattery() {
+            if ('getBattery' in navigator) {
+                navigator.getBattery().then(battery => {
+                    batteryLevelStart = battery.level;
+                    startTimeBat = Date.now();
+                    
+                    const update = () => {
+                        const currentLevel = Math.round(battery.level * 100);
+                        document.getElementById('bat').innerText = `${currentLevel}%`;
+                        
+                        // Calcular tasa de consumo (% por minuto)
+                        const elapsedMin = (Date.now() - startTimeBat) / 60000;
+                        if (elapsedMin > 0.1) { // Esperar al menos unos segundos
+                            const drop = (batteryLevelStart - battery.level) * 100;
+                            const rate = (drop / elapsedMin).toFixed(2);
+                            const drainEl = document.getElementById('drain');
+                            
+                            if (rate > 0) {
+                                drainEl.innerText = `-${rate}% / min`;
+                                drainEl.classList.add('alert'); // Rojo si consume
+                            } else {
+                                drainEl.innerText = "Estable / Cargando";
+                                drainEl.classList.remove('alert');
+                            }
+                        }
+                    };
+                    update();
+                    battery.addEventListener('levelchange', update);
+                });
+            }
         }
 
         async function detectFrame() {
+            const start = performance.now();
             const predictions = await model.detect(video);
-            
+            const end = performance.now();
+
+            // Limpiar canvas y dibujar
             ctx.clearRect(0, 0, canvas.width, canvas.height);
-            ctx.font = '18px Arial';
-            ctx.lineWidth = 4;
+            ctx.font = '20px Arial';
+            ctx.lineWidth = 3;
             ctx.strokeStyle = '#00FF00';
-            ctx.fillStyle = '#00FF00';
+            ctx.fillStyle = '#FFFFFF';
 
-            if (predictions.length > 0) {
-                // Si hay detección y no hemos avisado aún al ESP32
-                if (!detectionActive) {
-                    fetch(IP_ESP32 + '/api/blink').catch(e => console.log("Error IoT:", e));
-                    detectionActive = true;
-                    document.getElementById('iot-status').innerText = "🚨 ¡OBJETO DETECTADO! Enviando señal...";
-                }
+            let detectedNames = [];
+            predictions.forEach(p => {
+                ctx.strokeRect(p.bbox[0], p.bbox[1], p.bbox[2], p.bbox[3]);
+                ctx.fillText(`${p.class} ${Math.round(p.score*100)}%`, p.bbox[0], p.bbox[1]-5);
+                detectedNames.push(p.class);
+                
+                // Señal al ESP32
+                fetch(IP_ESP32 + '/api/blink').catch(e=>{});
+            });
 
-                predictions.forEach(p => {
-                    ctx.strokeRect(p.bbox[0], p.bbox[1], p.bbox[2], p.bbox[3]);
-                    ctx.fillText(p.class, p.bbox[0], p.bbox[1] > 10 ? p.bbox[1] - 5 : 10);
-                });
-            } else {
-                detectionActive = false; // Resetea para la próxima detección
-                document.getElementById('iot-status').innerText = "Escaneando entorno...";
+            // Actualizar UI
+            frameCount++;
+            if (Date.now() - lastFpsTime >= 1000) {
+                document.getElementById('fps').innerText = frameCount;
+                frameCount = 0;
+                lastFpsTime = Date.now();
             }
+            
+            document.getElementById('ms').innerText = `${(end-start).toFixed(1)} ms`;
+            document.getElementById('obj').innerText = detectedNames.length ? detectedNames.join(', ') : "Buscando...";
 
             requestAnimationFrame(detectFrame);
         }
 
         startCamera();
-        loadModel();
-    </script>
-    <script>
-      if ('serviceWorker' in navigator) {
-        window.addEventListener('load', () => {
-          navigator.serviceWorker.register('./sw.js')
-            .then(reg => console.log('SW Listo'))
-            .catch(err => console.log('Error SW:', err));
-        });
-      }
     </script>
 </body>
 </html>
