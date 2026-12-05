@@ -19,6 +19,8 @@
         .val { color: #0ff; font-weight: bold; }
         .alert { color: #f00; font-weight: bold; }
     </style>
+    <link rel="manifest" href="./manifest.json">
+    <meta name="theme-color" content="#00ff00">
 </head>
 <body>
     <div id="dashboard">
@@ -134,6 +136,13 @@
         }
 
         startCamera();
+    </script>
+    <script>
+      if ('serviceWorker' in navigator) {
+        window.addEventListener('load', () => {
+          navigator.serviceWorker.register('./sw.js');
+        });
+      }
     </script>
 </body>
 </html>
