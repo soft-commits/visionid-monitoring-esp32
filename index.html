@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Identificador con Feedback IoT</title>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd"></script>
+    <style>
+        body { text-align: center; font-family: sans-serif; background: #222; color: white; }
+        #video { border: 2px solid #00FF00; border-radius: 10px; margin-top: 20px; }
+        canvas { position: absolute; top: 0; left: 0; }
+        .status { margin-top: 10px; font-weight: bold; color: #00FF00; }
+    </style>
+    <link rel="manifest" href="./manifest.json">
+    <meta name="theme-color" content="#00FF00">
+</head>
+<body>
+    <h1>👁️ Visión Artificial + IoT</h1>
+    <p id="loading">Cargando modelo...</p>
+    
+    <div style="position: relative; display: inline-block;">
+        <video id="video" width="640" height="480" autoplay muted></video>
+        <canvas id="canvas"></canvas>
+    </div>
+
+    <p class="status" id="iot-status">Esperando detección...</p>
+
+    <script>
+        const video = document.getElementById('video');
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d');
+        const IP_ESP32 = "http://10.79.104.101"; // ¡TU IP AQUÍ!
+        let model;
+        let detectionActive = false;
+
+        async function startCamera() {
+            const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+            video.srcObject = stream;
+        }
+
+        async function loadModel() {
+            model = await cocoSsd.load();
+            document.getElementById('loading').innerText = "✅ Sistema Activo";
+            detectFrame();
+        }
+
+        async function detectFrame() {
+            const predictions = await model.detect(video);
+            
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            ctx.font = '18px Arial';
+            ctx.lineWidth = 4;
+            ctx.strokeStyle = '#00FF00';
+            ctx.fillStyle = '#00FF00';
+
+            if (predictions.length > 0) {
+                // Si hay detección y no hemos avisado aún al ESP32
+                if (!detectionActive) {
+                    fetch(IP_ESP32 + '/api/blink').catch(e => console.log("Error IoT:", e));
+                    detectionActive = true;
+                    document.getElementById('iot-status').innerText = "🚨 ¡OBJETO DETECTADO! Enviando señal...";
+                }
+
+                predictions.forEach(p => {
+                    ctx.strokeRect(p.bbox[0], p.bbox[1], p.bbox[2], p.bbox[3]);
+                    ctx.fillText(p.class, p.bbox[0], p.bbox[1] > 10 ? p.bbox[1] - 5 : 10);
+                });
+            } else {
+                detectionActive = false; // Resetea para la próxima detección
+                document.getElementById('iot-status').innerText = "Escaneando entorno...";
+            }
+
+            requestAnimationFrame(detectFrame);
+        }
+
+        startCamera();
+        loadModel();
+    </script>
+    <script>
+      if ('serviceWorker' in navigator) {
+        window.addEventListener('load', () => {
+          navigator.serviceWorker.register('./sw.js')
+            .then(reg => console.log('SW Listo'))
+            .catch(err => console.log('Error SW:', err));
+        });
+      }
+    </script>
+</body>
+</html>
